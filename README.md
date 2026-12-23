@@ -44,6 +44,15 @@ Many labels can be automatically computed. You can activate or disable these fea
 
 - `majorPackagesUpgradedTriggersMajorLabel`: add the label `major` if this pull request detects a major package upgrade (Node.js only for now)
 
+### Gitea and Forgejo
+
+The action also runs on Gitea and Forgejo:
+
+- When `config-repo` does not exist on the server, it is read from github.com. It must be public: the token is not sent to GitHub.
+- A label that does not exist in the repository is created, as GitHub does.
+
+The job needs `issues: write` and `pull-requests: write` permissions.
+
 ## Contributions
 
 Any pull request is welcome!

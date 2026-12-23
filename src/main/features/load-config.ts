@@ -12,6 +12,21 @@ type Port = {
   configPath?: string;
 };
 
+export function resolveConfigPath(configPath: string | undefined): string {
+  return configPath?.trim() || ".github/pull-request-labeler.yml";
+}
+
+export function parseConfig(content: string): LabelerConfig | null {
+  const parsed = yaml.load(content);
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+
+  return Array.isArray((parsed as LabelerConfig).labels)
+    ? (parsed as LabelerConfig)
+    : null;
+}
+
 /**
  * Load and parse labeler config from the repo at the given ref.
  */
@@ -23,7 +38,7 @@ export async function loadConfig(port: Port): Promise<LabelerConfig | null> {
     ref,
     configPath,
   } = port;
-  const path = configPath && configPath.trim() !== "" ? configPath : ".github/pull-request-labeler.yml";
+  const path = resolveConfigPath(configPath);
 
   try {
     const { data } = await octokit.rest.repos.getContent({
@@ -40,16 +55,7 @@ export async function loadConfig(port: Port): Promise<LabelerConfig | null> {
       return null;
     }
     const yamlStr = Buffer.from(content, "base64").toString("utf-8");
-    const parsed = yaml.load(yamlStr);
-    if (!parsed || typeof parsed !== "object") {
-      return null;
-    }
-
-    if (!Array.isArray((parsed as LabelerConfig).labels)) {
-      return null;
-    }
-
-    return parsed as LabelerConfig;
+    return parseConfig(yamlStr);
   } catch {
     return null;
   }
