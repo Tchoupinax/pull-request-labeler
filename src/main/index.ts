@@ -3,9 +3,19 @@ import { context, getOctokit } from "@actions/github";
 
 import { evaluateLabel } from "./features/evaluate-label";
 import { getPRContext } from "./features/get-pr-context";
+import { loadConfigFromGitHub } from "./features/github-config";
 import { getPackageUpgradeLevels } from "./features/has-upgraded-major-packages";
-import { loadConfig } from "./features/load-config";
+import { loadConfig, resolveConfigPath } from "./features/load-config";
+import { isGitHubDotCom, isNotFound } from "./server";
 import { writeLabels } from "./write-labels";
+
+type ConfigSource = {
+  owner: string;
+  repo: string;
+  ref: string;
+  /** The repository is not on the server that runs the action. */
+  onGitHub: boolean;
+};
 
 export async function main(): Promise<void> {
   if (context.eventName !== "pull_request") {
@@ -25,27 +35,40 @@ export async function main(): Promise<void> {
 
   const pr = await octokit.rest.pulls.get({ owner, repo, pull_number: issueNumber });
 
-  const configSource = await (async (): Promise<{ owner: string; repo: string; ref: string }> => {
+  const configSource = await (async (): Promise<ConfigSource> => {
     if (configRepoInput === "") {
-      return { owner, repo, ref: pr.data.head.sha };
+      return { owner, repo, ref: pr.data.head.sha, onGitHub: false };
     }
     const parts = configRepoInput.split("/");
     if (parts.length !== 2 || !parts[0] || !parts[1]) {
       throw new Error(`config-repo must be "owner/repo", got: ${JSON.stringify(configRepoInput)}`);
     }
     const [configOwner, configRepo] = parts;
-    const { data } = await octokit.rest.repos.get({ owner: configOwner, repo: configRepo });
-    return { owner: configOwner, repo: configRepo, ref: data.default_branch };
+    try {
+      const { data } = await octokit.rest.repos.get({ owner: configOwner, repo: configRepo });
+      return { owner: configOwner, repo: configRepo, ref: data.default_branch, onGitHub: false };
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+      if (isGitHubDotCom(context.apiUrl)) {
+        throw new Error(`config-repo ${configRepoInput} not found, or not readable with this token`);
+      }
+      core.info(`${configRepoInput} is not on this server, reading the configuration from github.com`);
+      return { owner: configOwner, repo: configRepo, ref: "HEAD", onGitHub: true };
+    }
   })();
 
   const [labelerConfig, prContext] = await Promise.all([
-    loadConfig({
-      octokit,
-      owner: configSource.owner,
-      repo: configSource.repo,
-      ref: configSource.ref,
-      configPath: configPath || undefined,
-    }),
+    configSource.onGitHub
+      ? loadConfigFromGitHub(configSource.owner, configSource.repo, resolveConfigPath(configPath))
+      : loadConfig({
+          octokit,
+          owner: configSource.owner,
+          repo: configSource.repo,
+          ref: configSource.ref,
+          configPath: configPath || undefined,
+        }),
     getPRContext({ octokit, owner, repo, pullNumber: issueNumber }),
   ]);
 
@@ -119,9 +142,7 @@ export async function main(): Promise<void> {
     issue_number: issueNumber,
   });
 
-  const currentSet = new Set<string>(currentLabels.data.map((label: { name: string }) => label.name));
-
-  await writeLabels(octokit, context, currentSet, labelsToAdd, labelsToRemove);
+  await writeLabels(octokit, context, currentLabels.data, labelsToAdd, labelsToRemove);
 }
 
 if (process.env.VITEST !== "true") {
